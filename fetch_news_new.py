@@ -41,53 +41,57 @@ RSS_SOURCES = [
 ]
 
 def fetch_recent_articles():
-    """抓取过去24小时内的文章"""
+    """抓取最近48小时内的文章（兼容无时间条目）"""
     print("🚀 开始获取国内权威新闻...")
     
     all_articles = []
+    now = datetime.now()
+    
     for feed_url, source_name, category in RSS_SOURCES:
         try:
             print(f"📡 抓取 {source_name} ({category})...")
             feed = feedparser.parse(feed_url)
             
             count = 0
-            for entry in feed.entries[:6]:  # 每个源最多取6条
-                try:
-                    # 解析发布时间
-                    pub_time_str = entry.get('published') or entry.get('updated')
-                    if not pub_time_str:
-                        continue
-                    
-                    # 尝试多种时间格式（国内源常用格式）
-                    pub_time = None
+            entries = feed.entries[:8]  # 每个源最多取8条
+            
+            for entry in entries:
+                title = entry.get('title', '').strip()
+                link = entry.get('link', '').strip()
+                
+                if not title or not link or "http" not in link:
+                    continue
+                
+                # 尝试解析发布时间
+                pub_time_str = entry.get('published') or entry.get('updated')
+                within_window = False
+                
+                if pub_time_str:
+                    # 尝试多种时间格式
                     for fmt in [
                         "%a, %d %b %Y %H:%M:%S %z",
                         "%a, %d %b %Y %H:%M:%S %Z",
-                        "%Y-%m-%dT%H:%M:%SZ"
+                        "%Y-%m-%dT%H:%M:%SZ",
+                        "%Y-%m-%d %H:%M:%S"
                     ]:
                         try:
                             pub_time = datetime.strptime(pub_time_str, fmt)
+                            # 如果没有时区信息，当作本地时间
+                            if pub_time.tzinfo is None:
+                                from datetime import timezone
+                                pub_time = pub_time.replace(tzinfo=timezone.utc)
+                            
+                            # 检查是否在48小时内
+                            if pub_time > datetime.now(pub_time.tzinfo) - timedelta(hours=48):
+                                within_window = True
                             break
                         except:
                             continue
-                    
-                    if pub_time is None:
-                        continue
-                    
-                    # 转换为本地时间比较
-                    if pub_time.tzinfo is None:
-                        from datetime import timezone
-                        pub_time = pub_time.replace(tzinfo=timezone.utc)
-                    
-                    if pub_time > datetime.now(pub_time.tzinfo) - timedelta(hours=24):
-                        title = entry.get('title', '').strip()
-                        link = entry.get('link', '').strip()
-                        
-                        if title and link and "http" in link:
-                            all_articles.append((title, link, source_name, category))
-                            count += 1
-                except Exception as e:
-                    continue  # 单条错误不影响整体
+                
+                # 如果无法解析时间，或时间在48小时内，则收录
+                if not pub_time_str or within_window:
+                    all_articles.append((title, link, source_name, category))
+                    count += 1
             
             print(f"  ✅ {source_name} 获取到 {count} 条")
         except Exception as e:
