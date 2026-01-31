@@ -3,7 +3,7 @@ name: 🚀 Daily Tech News Push
 on:
   schedule:
     # 每天北京时间早上 8:00 执行 (UTC 0:00)
-    - cron: '0 0 * * *'
+   - cron: '0 0 * * *'  # 每天北京时间 8:00 执行 (UTC 0:00)
   # 允许手动触发测试
   workflow_dispatch:
     description: "手动运行科技新闻推送"
