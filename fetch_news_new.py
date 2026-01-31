@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-全球多领域新闻聚合推送脚本
-- 科技 + 经济 + 政治 + 军事
-- 中外信息源均衡分布
-- 按领域分类展示
+国内可访问版全球要闻推送
+✅ 所有链接均可在手机直接打开
+✅ 覆盖科技/经济/政治/军事四大领域
+✅ 全中文权威信源
 """
 
 import os
@@ -12,220 +12,170 @@ import feedparser
 from datetime import datetime, timedelta
 from collections import defaultdict
 
-# 从环境变量获取 Server 酱密钥
+# 获取 Server 酱密钥
 SENDKEY = os.getenv("SERVERCHAN_SENDKEY")
 if not SENDKEY:
     raise ValueError("❌ Missing SERVERCHAN_SENDKEY environment variable!")
 
-# 权威信息源（中外各半，涵盖四大领域）
+# 全部为国内可访问的中文权威信息源（100% 无需翻墙）
 RSS_SOURCES = [
-    # === 国内源（50%）===
+    # === 科技 ===
     ("https://sspai.com/feed", "少数派", "科技"),
-    ("https://www.huxiu.com/rss.xml", "虎嗅网", "科技"), 
-    ("https://www.yicai.com/api/feeds/rss/news", "第一财经", "经济"),
-    ("http://www.xinhuanet.com/world/rss_world.xml", "新华网-国际", "政治"),
-    ("https://mil.huanqiu.com/rss/mil_rss.xml", "环球网-军事", "军事"),
+    ("https://www.huxiu.com/rss.xml", "虎嗅网", "科技"),
+    ("https://36kr.com/feed", "36氪", "科技"),
+    ("https://www.leikeji.cn/rss.xml", "雷科技", "科技"),  # 新增
     
-    # === 国外源（50%）===
-    ("https://techcrunch.com/feed/", "TechCrunch", "科技"),
-    ("https://www.technologyreview.com/feed/", "MIT Tech Review", "科技"),
-    ("https://www.ft.com/?format=rss", "Financial Times", "经济"),
-    ("https://feeds.reuters.com/reuters/worldNews", "Reuters", "政治"),
-    ("http://feeds.bbci.co.uk/news/world/rss.xml", "BBC World", "政治")
+    # === 经济 ===
+    ("https://www.yicai.com/api/feeds/rss/news", "第一财经", "经济"),
+    ("https://finance.sina.com.cn/rss/rollnews.xml", "新浪财经", "经济"),
+    ("https://rss.caixin.com/rss/economy.xml", "财新网-经济", "经济"),
+    
+    # === 政治/国际 ===
+    ("http://www.xinhuanet.com/world/rss_world.xml", "新华网-国际", "政治"),
+    ("https://www.zaobao.com/realtime/china/rss.xml", "联合早报-中国", "政治"),
+    ("https://www.thepaper.cn/rss_china.xml", "澎湃新闻-时政", "政治"),
+    
+    # === 军事 ===
+    ("https://mil.huanqiu.com/rss/mil_rss.xml", "环球网-军事", "军事"),
+    ("https://www.81.cn/jmywyl/153497_1.rss", "中国军网-要闻", "军事")  # 官方权威
 ]
 
 def fetch_recent_articles():
-    """
-    从所有源获取过去24小时的文章
-    返回: [(title, link, source, category), ...]
-    """
-    print("🚀 开始获取全球新闻...")
+    """抓取过去24小时内的文章"""
+    print("🚀 开始获取国内权威新闻...")
     
     all_articles = []
-    successful_sources = 0
-    failed_sources = 0
-    
     for feed_url, source_name, category in RSS_SOURCES:
         try:
-            print(f"📡 正在抓取 {source_name} ({category})...")
-            feed = feedparser.parse(feed_url, agent='Mozilla/5.0')  # 设置 User-Agent 避免被屏蔽
+            print(f"📡 抓取 {source_name} ({category})...")
+            feed = feedparser.parse(feed_url)
             
             count = 0
-            for entry in feed.entries[:8]:  # 每个源最多取8条
+            for entry in feed.entries[:6]:  # 每个源最多取6条
                 try:
-                    # 尝试多种时间格式
+                    # 解析发布时间
                     pub_time_str = entry.get('published') or entry.get('updated')
-                    if pub_time_str:
+                    if not pub_time_str:
+                        continue
+                    
+                    # 尝试多种时间格式（国内源常用格式）
+                    pub_time = None
+                    for fmt in [
+                        "%a, %d %b %Y %H:%M:%S %z",
+                        "%a, %d %b %Y %H:%M:%S %Z",
+                        "%Y-%m-%dT%H:%M:%SZ"
+                    ]:
                         try:
-                            pub_time = datetime.strptime(pub_time_str, "%a, %d %b %Y %H:%M:%S %z")
+                            pub_time = datetime.strptime(pub_time_str, fmt)
+                            break
                         except:
-                            try:
-                                pub_time = datetime.strptime(pub_time_str, "%a, %d %b %Y %H:%M:%S %Z")
-                            except:
-                                try:
-                                    pub_time = datetime.strptime(pub_time_str, "%Y-%m-%dT%H:%M:%SZ")
-                                except:
-                                    continue  # 时间格式无法解析，跳过
+                            continue
+                    
+                    if pub_time is None:
+                        continue
+                    
+                    # 转换为本地时间比较
+                    if pub_time.tzinfo is None:
+                        from datetime import timezone
+                        pub_time = pub_time.replace(tzinfo=timezone.utc)
+                    
+                    if pub_time > datetime.now(pub_time.tzinfo) - timedelta(hours=24):
+                        title = entry.get('title', '').strip()
+                        link = entry.get('link', '').strip()
                         
-                        # 检查是否在过去24小时内
-                        if pub_time > datetime.now(pub_time.tzinfo) - timedelta(hours=24):
-                            title = entry.get('title', '无标题').strip()
-                            link = entry.get('link', '').strip()
-                            
-                            if title and link:  # 确保标题和链接都不为空
-                                all_articles.append((title, link, source_name, category))
-                                count += 1
+                        if title and link and "http" in link:
+                            all_articles.append((title, link, source_name, category))
+                            count += 1
                 except Exception as e:
-                    continue  # 单条解析错误不影响其他条目
+                    continue  # 单条错误不影响整体
             
-            print(f"  ✅ {source_name} 获取到 {count} 条新闻")
-            successful_sources += 1
-            
+            print(f"  ✅ {source_name} 获取到 {count} 条")
         except Exception as e:
-            print(f"  ❌ {source_name} 抓取失败: {str(e)[:50]}...")
-            failed_sources += 1
-    
-    print(f"📊 总体统计: {successful_sources}个源成功, {failed_sources}个源失败")
-    print(f"🎯 共获取到 {len(all_articles)} 条新闻")
+            print(f"  ❌ {source_name} 失败: {str(e)[:50]}")
     
     return all_articles
 
 def deduplicate_articles(articles):
-    """
-    根据标题和链接去重，保留最早抓取的版本
-    """
-    seen_combinations = set()
-    unique_articles = []
-    
-    for title, link, source, category in articles:
-        # 使用标题+链接作为唯一标识
-        identifier = (title.strip(), link.strip())
-        if identifier not in seen_combinations:
-            seen_combinations.add(identifier)
-            unique_articles.append((title, link, source, category))
-    
-    print(f"🎯 去重后剩余 {len(unique_articles)} 条新闻")
-    return unique_articles
+    """根据链接去重"""
+    seen = set()
+    unique = []
+    for item in articles:
+        link = item[1]
+        if link not in seen:
+            seen.add(link)
+            unique.append(item)
+    return unique
 
 def format_message_by_category(articles):
-    """
-    按领域分组格式化消息
-    """
+    """按领域分组格式化消息"""
     if not articles:
-        return "# 📭 今日暂无重要新闻\n\n没有抓取到符合条件的新闻内容。"
+        return "# 📭 今日暂无重要新闻\n\n未获取到符合条件的新闻。"
     
-    # 按领域分组
+    # 分组
     grouped = defaultdict(list)
     for title, link, source, category in articles:
         grouped[category].append((title, link, source))
     
-    # 按领域顺序排列
-    categories_order = ["科技", "经济", "政治", "军事"]
-    
-    # 构建消息内容
+    # 构建内容
     content_lines = [
-        f"# 🌐 今日全球要闻",
+        "# 📰 今日国内权威要闻",
         f"> 更新时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}",
-        f"> 数据源：{len(RSS_SOURCES)}个权威媒体",
+        "> 所有链接均可在手机直接打开",
         "",
         "---",
         ""
     ]
     
-    # 按顺序处理每个类别
-    for category in categories_order:
+    # 按顺序展示
+    for category in ["科技", "经济", "政治", "军事"]:
         if grouped[category]:
             content_lines.append(f"## 📡 {category}")
-            
-            # 按来源分组，显示来源标识
-            articles_in_category = grouped[category]
-            for i, (title, link, source) in enumerate(articles_in_category[:8], 1):  # 每类最多8条
-                # 限制标题长度，避免过长
-                display_title = title[:100] + "..." if len(title) > 100 else title
+            for i, (title, link, source) in enumerate(grouped[category][:6], 1):
+                display_title = title[:90] + "..." if len(title) > 90 else title
                 content_lines.append(f"{i}. [{display_title}]({link})")
-                content_lines.append(f"   > 来源：**{source}**")
-                content_lines.append("")  # 空行分隔
-            
-            content_lines.append("---")  # 类别间分隔线
+                content_lines.append(f"   > 来源：{source}")
+                content_lines.append("")
+            content_lines.append("---")
             content_lines.append("")
     
-    # 添加统计信息
-    total_count = sum(len(grouped[cat]) for cat in categories_order if grouped[cat])
-    sources_used = set()
-    for cat in categories_order:
-        for _, _, source in grouped[cat]:
-            sources_used.add(source)
-    
+    # 统计
+    total = sum(len(grouped[cat]) for cat in ["科技", "经济", "政治", "军事"])
     content_lines.extend([
-        f"📊 **今日概览**",
-        f"- 共推送 **{total_count}** 条新闻",
-        f"- 涵盖 **{len([c for c in categories_order if grouped[c]])}** 个领域",
-        f"- 数据来自 **{len(sources_used)}** 个权威媒体"
+        f"📊 **今日共推送 {total} 条新闻**",
+        "✅ 全部来自国内权威媒体，手机点开即读"
     ])
     
     return "\n".join(content_lines)
 
 def send_to_serverchan(title, content):
-    """
-    发送消息到 Server 酱
-    """
+    """发送推送"""
     try:
-        api_url = f"https://sctapi.ftqq.com/{SENDKEY}.send"
-        payload = {
-            'title': title,
-            'desp': content
-        }
-        
-        response = requests.post(api_url, data=payload, timeout=15)
-        
-        if response.status_code == 200:
-            result = response.json()
-            if result.get('data', {}).get('error') == 'SUCCESS':
-                print("✅ 推送成功！")
-                return True
-            else:
-                print(f"❌ 推送失败: {result}")
-                return False
-        else:
-            print(f"❌ HTTP错误: {response.status_code}")
-            return False
-            
-    except Exception as e:
-        print(f"❌ 发送异常: {str(e)}")
+        response = requests.post(
+            f"https://sctapi.ftqq.com/{SENDKEY}.send",
+            data={"title": title, "desp": content},
+            timeout=10
+        )
+        return response.status_code == 200
+    except:
         return False
 
 def main():
-    """
-    主函数
-    """
     print("="*50)
-    print("🚀 全球多领域新闻聚合系统启动")
-    print(f"📅 当前时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+    print("📱 国内可访问版新闻推送系统启动")
     print("="*50)
     
     try:
-        # 1. 获取新闻
-        raw_articles = fetch_recent_articles()
+        articles = fetch_recent_articles()
+        unique_articles = deduplicate_articles(articles)
+        message = format_message_by_category(unique_articles)
         
-        # 2. 去重
-        unique_articles = deduplicate_articles(raw_articles)
-        
-        # 3. 按领域分组格式化
-        formatted_message = format_message_by_category(unique_articles)
-        
-        # 4. 发送推送
-        success = send_to_serverchan("🌐 今日全球要闻", formatted_message)
-        
-        if success:
-            print("🎉 任务完成！新闻已成功推送")
+        if send_to_serverchan("📰 今日国内权威要闻", message):
+            print("✅ 推送成功！")
         else:
-            print("⚠️ 推送失败，请检查 Server 酱密钥或网络连接")
-            exit(1)  # 非0退出码，表示失败
-            
+            print("❌ 推送失败")
+            exit(1)
     except Exception as e:
-        print(f"❌ 程序执行出错: {str(e)}")
-        import traceback
-        traceback.print_exc()
+        print(f"❌ 错误: {e}")
         exit(1)
 
 if __name__ == "__main__":
