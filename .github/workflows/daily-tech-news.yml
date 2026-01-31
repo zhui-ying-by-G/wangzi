@@ -37,7 +37,7 @@ jobs:
         env:
           SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
         run: |
-          python fetch_news.py
+          python fetch_news_new.py
 
       # 5. 清理（可选）
       - name: 🧹 Cleanup
