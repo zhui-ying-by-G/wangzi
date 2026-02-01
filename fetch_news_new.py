@@ -248,10 +248,14 @@ def format_message_with_content(enhanced_articles):
     for article in enhanced_articles:
         grouped[article['category']].append(article)
     
-    # 构建内容
+    # 获取北京时间
+    from datetime import datetime
+    now = datetime.now(beijing_tz())
+    beijing_time = now.strftime('%Y-%m-%d %H:%M')
+    
     content_lines = [
         "# 📰 今日缓存要闻",
-        f"> 更新时间：{beijing_tz().strftime('%Y-%m-%d %H:%M')}",
+        f"> 更新时间：{beijing_time}",
         "> 📱 无需翻墙，直接阅读文章内容",
         "",
         "---",
