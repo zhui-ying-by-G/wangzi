@@ -25,7 +25,7 @@ jobs:
       - name: 📦 Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install feedparser requests
+          pip install feedparser requests beautifulsoup4 readability-lxml
 
       - name: 🚀 Run news fetcher
         env:
