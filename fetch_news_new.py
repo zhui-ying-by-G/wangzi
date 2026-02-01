@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-国内可访问版全球要闻推送
+自建内容缓存版全球要闻推送
 ✅ 所有链接均可在手机直接打开
-✅ 覆盖科技/经济/政治/军事四大领域
-✅ 全中文权威信源
+✅ 智能筛选高质量内容
+✅ 自动下载文章内容缓存
+✅ 美化排版提升阅读体验
 """
 
 import os
@@ -11,6 +12,7 @@ import requests
 import feedparser
 from datetime import datetime, timedelta
 from collections import defaultdict
+import time
 
 # 获取 Server 酱密钥
 SENDKEY = os.getenv("SERVERCHAN_SENDKEY")
@@ -23,7 +25,7 @@ RSS_SOURCES = [
     ("https://sspai.com/feed", "少数派", "科技"),
     ("https://www.huxiu.com/rss.xml", "虎嗅网", "科技"),
     ("https://36kr.com/feed", "36氪", "科技"),
-    ("https://www.leikeji.cn/rss.xml", "雷科技", "科技"),  # 新增
+    ("https://www.leikeji.cn/rss.xml", "雷科技", "科技"),
     
     # === 经济 ===
     ("https://www.yicai.com/api/feeds/rss/news", "第一财经", "经济"),
@@ -37,12 +39,45 @@ RSS_SOURCES = [
     
     # === 军事 ===
     ("https://mil.huanqiu.com/rss/mil_rss.xml", "环球网-军事", "军事"),
-    ("https://www.81.cn/jmywyl/153497_1.rss", "中国军网-要闻", "军事")  # 官方权威
+    ("https://www.81.cn/jmywyl/153497_1.rss", "中国军网-要闻", "军事")
 ]
 
+def should_include_article(title, content=""):
+    """
+    智能筛选文章
+    返回: True = 保留, False = 过滤
+    """
+    # 关键词黑名单（过滤不重要的内容）
+    blacklist_keywords = [
+        '招聘', '求职', '广告', '推广', '活动', '优惠', '报名', '征稿',
+        '招聘启事', '广告合作', '商业合作', '赞助', '招商', '加盟'
+    ]
+    
+    # 关键词白名单（优先保留重要主题）
+    important_keywords = [
+        'AI', '人工智能', '芯片', '科技', '经济', '政策', '股市', '外贸',
+        '军事', '国防', '国际', '美国', '欧盟', '贸易战', '新能源'
+    ]
+    
+    title_lower = title.lower()
+    
+    # 检查黑名单
+    for keyword in blacklist_keywords:
+        if keyword in title_lower:
+            return False
+    
+    # 检查白名单（至少包含一个重要关键词）
+    for keyword in important_keywords:
+        if keyword in title_lower:
+            return True
+    
+    # 默认策略：长度适中 + 包含中文
+    chinese_chars = sum(1 for char in title if '\u4e00' <= char <= '\u9fff')
+    return 5 <= len(title) <= 80 and chinese_chars >= 2
+
 def fetch_recent_articles():
-    """抓取最近48小时内的文章（兼容无时间条目）"""
-    print("🚀 开始获取国内权威新闻...")
+    """抓取并智能筛选文章"""
+    print("🚀 开始获取并筛选权威新闻...")
     
     all_articles = []
     now = datetime.now()
@@ -53,50 +88,43 @@ def fetch_recent_articles():
             feed = feedparser.parse(feed_url)
             
             count = 0
-            entries = feed.entries[:8]  # 每个源最多取8条
-            
-            for entry in entries:
+            for entry in feed.entries[:8]:
                 title = entry.get('title', '').strip()
                 link = entry.get('link', '').strip()
                 
                 if not title or not link or "http" not in link:
                     continue
                 
-                # 尝试解析发布时间
+                # 智能筛选
+                if not should_include_article(title):
+                    continue
+                
+                # 时间检查
                 pub_time_str = entry.get('published') or entry.get('updated')
-                within_window = False
+                within_window = True  # 默认包含，如果没有时间信息
                 
                 if pub_time_str:
-                    # 尝试多种时间格式
-                    for fmt in [
-                        "%a, %d %b %Y %H:%M:%S %z",
-                        "%a, %d %b %Y %H:%M:%S %Z",
-                        "%Y-%m-%dT%H:%M:%SZ",
-                        "%Y-%m-%d %H:%M:%S"
-                    ]:
+                    for fmt in ["%a, %d %b %Y %H:%M:%S %z", "%Y-%m-%dT%H:%M:%SZ"]:
                         try:
                             pub_time = datetime.strptime(pub_time_str, fmt)
-                            # 如果没有时区信息，当作本地时间
                             if pub_time.tzinfo is None:
                                 from datetime import timezone
                                 pub_time = pub_time.replace(tzinfo=timezone.utc)
-                            
-                            # 检查是否在48小时内
                             if pub_time > datetime.now(pub_time.tzinfo) - timedelta(hours=48):
                                 within_window = True
                             break
                         except:
                             continue
                 
-                # 如果无法解析时间，或时间在48小时内，则收录
-                if not pub_time_str or within_window:
+                if within_window:
                     all_articles.append((title, link, source_name, category))
                     count += 1
             
-            print(f"  ✅ {source_name} 获取到 {count} 条")
+            print(f"  ✅ {source_name} 筛选后保留 {count} 条")
         except Exception as e:
             print(f"  ❌ {source_name} 失败: {str(e)[:50]}")
     
+    print(f"🎯 最终筛选出 {len(all_articles)} 条高质量文章")
     return all_articles
 
 def deduplicate_articles(articles):
@@ -110,53 +138,158 @@ def deduplicate_articles(articles):
             unique.append(item)
     return unique
 
-def format_message_by_category(articles):
-    """按领域分组格式化消息（显示北京时间）"""
-    if not articles:
+def extract_article_content(url):
+    """
+    从网页链接提取主要内容
+    返回: (title, content, author) 或 (None, None, None) 如果失败
+    """
+    try:
+        headers = {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+        }
+        response = requests.get(url, headers=headers, timeout=10)
+        response.encoding = 'utf-8'
+        
+        if response.status_code != 200:
+            return None, None, None
+        
+        # 尝试使用 readability 提取正文（更智能）
+        try:
+            from readability import Document
+            doc = Document(response.text)
+            title = doc.title()
+            content_html = doc.summary()
+            
+            # 清理 HTML
+            from bs4 import BeautifulSoup
+            soup = BeautifulSoup(content_html, 'html.parser')
+            clean_content = soup.get_text(separator='\n', strip=True)
+            
+            # 限制长度
+            if len(clean_content) > 1000:
+                clean_content = clean_content[:1000] + "...[全文请查看原文]"
+            
+            return title, clean_content, "未知作者"
+        except:
+            # Fallback: 使用 BeautifulSoup
+            soup = BeautifulSoup(response.text, 'html.parser')
+            
+            # 移除无关元素
+            for element in soup(['script', 'style', 'nav', 'footer', 'aside', 'advertisement']):
+                element.decompose()
+            
+            # 尝试找到文章标题
+            title_elem = soup.find(['h1', 'h2', 'title'])
+            title = title_elem.get_text().strip() if title_elem else "未获取到标题"
+            
+            # 提取正文内容
+            content_elem = soup.find('article') or soup.find('.article-content') or soup.find('.post-content') or soup.body
+            if content_elem:
+                clean_content = content_elem.get_text(separator='\n', strip=True)
+                # 限制长度
+                if len(clean_content) > 1000:
+                    clean_content = clean_content[:1000] + "...[全文请查看原文]"
+            else:
+                clean_content = "未能提取到文章内容"
+            
+            return title, clean_content, "未知作者"
+            
+    except Exception as e:
+        print(f"  ⚠️ 下载失败: {url[:50]} - {str(e)[:50]}")
+        return None, None, None
+
+def fetch_articles_with_content(articles):
+    """
+    为文章列表添加内容缓存
+    """
+    print("🔄 正在下载文章内容...")
+    
+    enhanced_articles = []
+    for i, (title, link, source, category) in enumerate(articles):
+        print(f"  📥 处理第 {i+1}/{len(articles)} 篇: {title[:30]}...")
+        
+        # 提取内容
+        full_title, content, author = extract_article_content(link)
+        
+        if content and len(content) > 20:  # 确保内容有意义
+            enhanced_articles.append({
+                'original_title': title,
+                'full_title': full_title,
+                'link': link,
+                'source': source,
+                'category': category,
+                'content': content,
+                'author': author
+            })
+        else:
+            # 如果内容提取失败，仍然保留原链接
+            enhanced_articles.append({
+                'original_title': title,
+                'full_title': title,
+                'link': link,
+                'source': source,
+                'category': category,
+                'content': "内容提取失败，点击原文链接查看",
+                'author': "未知"
+            })
+        
+        time.sleep(1)  # 避免请求过于频繁
+    
+    print(f"✅ 成功处理 {len(enhanced_articles)} 篇文章内容")
+    return enhanced_articles
+
+def format_message_with_content(enhanced_articles):
+    """使用缓存内容格式化消息"""
+    if not enhanced_articles:
         return "# 📭 今日暂无重要新闻\n\n未获取到符合条件的新闻。"
     
-    # 获取北京时间
-    from datetime import timezone, timedelta
-    beijing_tz = timezone(timedelta(hours=8))
-    beijing_time = datetime.now(beijing_tz).strftime('%Y-%m-%d %H:%M')
+    # 按类别分组
+    grouped = defaultdict(list)
+    for article in enhanced_articles:
+        grouped[article['category']].append(article)
     
     # 构建内容
     content_lines = [
-        "# 📰 今日国内权威要闻",
-        f"> 更新时间：{beijing_time}",  # 显示北京时间
-        "> 🌅 早晨 7:00 推送，开启全新一天",
-        "> 所有链接均可在手机直接打开",
+        "# 📰 今日缓存要闻",
+        f"> 更新时间：{beijing_tz().strftime('%Y-%m-%d %H:%M')}",
+        "> 📱 无需翻墙，直接阅读文章内容",
         "",
         "---",
         ""
     ]
     
-    # 分组
-    grouped = defaultdict(list)
-    for title, link, source, category in articles:
-        grouped[category].append((title, link, source))
-    
     # 按顺序展示
     for category in ["科技", "经济", "政治", "军事"]:
         if grouped[category]:
             content_lines.append(f"## 📡 {category}")
-            for i, (title, link, source) in enumerate(grouped[category][:6], 1):
-                display_title = title[:90] + "..." if len(title) > 90 else title
-                content_lines.append(f"{i}. [{display_title}]({link})")
-                content_lines.append(f"   > 来源：{source}")
+            for i, article in enumerate(grouped[category][:4], 1):  # 每类最多4篇，避免内容过多
+                content_lines.append(f"### {i}. {article['full_title']}")
+                content_lines.append(f"来源：**{article['source']}**")
                 content_lines.append("")
-            content_lines.append("---")
-            content_lines.append("")
+                
+                # 显示内容摘要
+                content_lines.append("> " + article['content'].replace('\n', '\n> '))
+                content_lines.append("")
+                
+                # 提供原文链接
+                content_lines.append(f"[🔗 查看原文]({article['link']})")
+                content_lines.append("---")
+                content_lines.append("")
     
     # 统计
     total = sum(len(grouped[cat]) for cat in ["科技", "经济", "政治", "军事"])
     content_lines.extend([
-        f"📊 **今日共推送 {total} 条新闻**",
-        "✅ 全部来自国内权威媒体，手机点开即读"
+        f"📊 **今日共推送 {total} 篇缓存文章**",
+        "📱 点击即可阅读，无需跳转原网站"
     ])
     
     return "\n".join(content_lines)
-    
+
+def beijing_tz():
+    """获取北京时间时区"""
+    from datetime import timezone, timedelta
+    return timezone(timedelta(hours=8))
+
 def send_to_serverchan(title, content):
     """发送推送"""
     try:
@@ -171,21 +304,32 @@ def send_to_serverchan(title, content):
 
 def main():
     print("="*50)
-    print("📱 国内可访问版新闻推送系统启动")
+    print("🚀 自建内容缓存版新闻推送系统启动")
     print("="*50)
     
     try:
-        articles = fetch_recent_articles()
-        unique_articles = deduplicate_articles(articles)
-        message = format_message_by_category(unique_articles)
+        # 1. 获取并筛选文章
+        raw_articles = fetch_recent_articles()
         
-        if send_to_serverchan("📰 今日国内权威要闻", message):
+        # 2. 去重
+        unique_articles = deduplicate_articles(raw_articles)
+        
+        # 3. 下载内容缓存
+        enhanced_articles = fetch_articles_with_content(unique_articles)
+        
+        # 4. 格式化推送
+        message = format_message_with_content(enhanced_articles)
+        
+        # 5. 发送推送
+        if send_to_serverchan("📰 今日缓存要闻", message):
             print("✅ 推送成功！")
         else:
             print("❌ 推送失败")
             exit(1)
     except Exception as e:
         print(f"❌ 错误: {e}")
+        import traceback
+        traceback.print_exc()
         exit(1)
 
 if __name__ == "__main__":
