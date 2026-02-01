@@ -111,24 +111,30 @@ def deduplicate_articles(articles):
     return unique
 
 def format_message_by_category(articles):
-    """按领域分组格式化消息"""
+    """按领域分组格式化消息（显示北京时间）"""
     if not articles:
         return "# 📭 今日暂无重要新闻\n\n未获取到符合条件的新闻。"
     
-    # 分组
-    grouped = defaultdict(list)
-    for title, link, source, category in articles:
-        grouped[category].append((title, link, source))
+    # 获取北京时间
+    from datetime import timezone, timedelta
+    beijing_tz = timezone(timedelta(hours=8))
+    beijing_time = datetime.now(beijing_tz).strftime('%Y-%m-%d %H:%M')
     
     # 构建内容
     content_lines = [
         "# 📰 今日国内权威要闻",
-        f"> 更新时间：{datetime.now().strftime('%Y-%m-%d %H:%M')}",
+        f"> 更新时间：{beijing_time}",  # 显示北京时间
+        "> 🌅 早晨 7:00 推送，开启全新一天",
         "> 所有链接均可在手机直接打开",
         "",
         "---",
         ""
     ]
+    
+    # 分组
+    grouped = defaultdict(list)
+    for title, link, source, category in articles:
+        grouped[category].append((title, link, source))
     
     # 按顺序展示
     for category in ["科技", "经济", "政治", "军事"]:
@@ -150,7 +156,7 @@ def format_message_by_category(articles):
     ])
     
     return "\n".join(content_lines)
-
+    
 def send_to_serverchan(title, content):
     """发送推送"""
     try:
