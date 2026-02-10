@@ -19,27 +19,26 @@ SENDKEY = os.getenv("SERVERCHAN_SENDKEY")
 if not SENDKEY:
     raise ValueError("❌ Missing SERVERCHAN_SENDKEY environment variable!")
 
-# 全部为国内可访问的中文权威信息源（100% 无需翻墙）
+# 权威信息源
 RSS_SOURCES = [
     # === 科技 ===
     ("https://sspai.com/feed", "少数派", "科技"),
     ("https://www.huxiu.com/rss.xml", "虎嗅网", "科技"),
     ("https://36kr.com/feed", "36氪", "科技"),
-    ("https://www.leikeji.cn/rss.xml", "雷科技", "科技"),
     
     # === 经济 ===
     ("https://www.yicai.com/api/feeds/rss/news", "第一财经", "经济"),
     ("https://finance.sina.com.cn/rss/rollnews.xml", "新浪财经", "经济"),
-    ("https://rss.caixin.com/rss/economy.xml", "财新网-经济", "经济"),
+    ("https://www.caixin.com/rss/latest/", "财新网", "经济"),  # 更活跃的源
     
     # === 政治/国际 ===
     ("http://www.xinhuanet.com/world/rss_world.xml", "新华网-国际", "政治"),
-    ("https://www.zaobao.com/realtime/china/rss.xml", "联合早报-中国", "政治"),
-    ("https://www.thepaper.cn/rss_china.xml", "澎湃新闻-时政", "政治"),
+    ("https://www.thepaper.cn/rss_china.xml", "澎湃新闻", "政治"),
+    ("https://www.guancha.cn/rss/all.xml", "观察者网", "政治"),  # 新增，更新频繁
     
     # === 军事 ===
     ("https://mil.huanqiu.com/rss/mil_rss.xml", "环球网-军事", "军事"),
-    ("https://www.81.cn/jmywyl/153497_1.rss", "中国军网-要闻", "军事")
+    ("https://www.sohu.com/rss?tag=1357", "搜狐军事", "军事")  # 新增，更新更频繁
 ]
 
 def should_include_article(title, content=""):
