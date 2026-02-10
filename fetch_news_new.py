@@ -44,20 +44,21 @@ RSS_SOURCES = [
 
 def should_include_article(title, content=""):
     """
-    智能筛选文章
-    返回: True = 保留, False = 过滤
+    智能筛选文章（增强版）
     """
-    # 关键词黑名单（过滤不重要的内容）
+    # 黑名单（过滤广告等）
     blacklist_keywords = [
         '招聘', '求职', '广告', '推广', '活动', '优惠', '报名', '征稿',
         '招聘启事', '广告合作', '商业合作', '赞助', '招商', '加盟'
     ]
     
-    # 关键词白名单（优先保留重要主题）
-    important_keywords = [
-        'AI', '人工智能', '芯片', '科技', '经济', '政策', '股市', '外贸',
-        '军事', '国防', '国际', '美国', '欧盟', '贸易战', '新能源'
-    ]
+    # 白名单关键词（按类别分组）
+    important_keywords = {
+        "科技": ['AI', '人工智能', '芯片', '科技', '数码', '手机', '电脑', '软件', '算法'],
+        "经济": ['经济', '股市', '金融', '外贸', 'GDP', '央行', '货币政策', '财政', '投资'],
+        "政治": ['政治', '国际', '外交', '政策', '政府', '美国', '欧盟', '贸易战', '联合国'],
+        "军事": ['军事', '国防', '军队', '武器', '航母', '导弹', '战争', '安全', '战略']
+    }
     
     title_lower = title.lower()
     
@@ -66,29 +67,42 @@ def should_include_article(title, content=""):
         if keyword in title_lower:
             return False
     
-    # 检查白名单（至少包含一个重要关键词）
-    for keyword in important_keywords:
-        if keyword in title_lower:
-            return True
+    # 检查是否包含任何类别的关键词
+    for category_keywords in important_keywords.values():
+        for keyword in category_keywords:
+            if keyword in title_lower:
+                return True
     
     # 默认策略：长度适中 + 包含中文
     chinese_chars = sum(1 for char in title if '\u4e00' <= char <= '\u9fff')
     return 5 <= len(title) <= 80 and chinese_chars >= 2
 
 def fetch_recent_articles():
-    """抓取并智能筛选文章"""
+    """抓取并智能筛选文章（带类别权重控制）"""
     print("🚀 开始获取并筛选权威新闻...")
     
+    # 每个类别的最大文章数
+    CATEGORY_LIMITS = {
+        "科技": 4,
+        "经济": 4, 
+        "政治": 3,
+        "军事": 3
+    }
+    
+    category_counts = {"科技": 0, "经济": 0, "政治": 0, "军事": 0}
     all_articles = []
-    now = datetime.now()
     
     for feed_url, source_name, category in RSS_SOURCES:
+        # 如果该类别已达到上限，跳过此源
+        if category_counts[category] >= CATEGORY_LIMITS[category]:
+            continue
+            
         try:
             print(f"📡 抓取 {source_name} ({category})...")
             feed = feedparser.parse(feed_url)
             
             count = 0
-            for entry in feed.entries[:8]:
+            for entry in feed.entries[:6]:  # 每源最多6条
                 title = entry.get('title', '').strip()
                 link = entry.get('link', '').strip()
                 
@@ -99,10 +113,9 @@ def fetch_recent_articles():
                 if not should_include_article(title):
                     continue
                 
-                # 时间检查
+                # 时间检查（48小时）
                 pub_time_str = entry.get('published') or entry.get('updated')
-                within_window = True  # 默认包含，如果没有时间信息
-                
+                within_window = True
                 if pub_time_str:
                     for fmt in ["%a, %d %b %Y %H:%M:%S %z", "%Y-%m-%dT%H:%M:%SZ"]:
                         try:
@@ -116,15 +129,21 @@ def fetch_recent_articles():
                         except:
                             continue
                 
-                if within_window:
+                if within_window and category_counts[category] < CATEGORY_LIMITS[category]:
                     all_articles.append((title, link, source_name, category))
+                    category_counts[category] += 1
                     count += 1
+                    
+                    # 达到类别上限就停止
+                    if category_counts[category] >= CATEGORY_LIMITS[category]:
+                        break
             
             print(f"  ✅ {source_name} 筛选后保留 {count} 条")
         except Exception as e:
             print(f"  ❌ {source_name} 失败: {str(e)[:50]}")
     
-    print(f"🎯 最终筛选出 {len(all_articles)} 条高质量文章")
+    total = len(all_articles)
+    print(f"🎯 最终筛选出 {total} 条文章 (科技:{category_counts['科技']}, 经济:{category_counts['经济']}, 政治:{category_counts['政治']}, 军事:{category_counts['军事']})")
     return all_articles
 
 def deduplicate_articles(articles):
