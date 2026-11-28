@@ -1,39 +1,67 @@
-name: 推送全球要闻
+name: 每日科技晨报
 
 on:
   schedule:
-    - cron: '0 23 * * *'  # 北京时间 7:00 (UTC 23:00)
+    - cron: '0 3 * * *'  # UTC 03:00 = 北京时间 11:00
   workflow_dispatch:
-    description: "手动运行科技新闻推送"
+    inputs:
+      hours:
+        description: 检索最近多少小时
+        type: number
+        default: 26
+      limit:
+        description: 每类最多推送条数
+        type: number
+        default: 5
+      dry_run:
+        description: 只生成报告，不发送消息
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-tech-news
+  cancel-in-progress: false
 
 jobs:
   fetch-and-notify:
-    name: 📰 获取并推送新闻
     runs-on: ubuntu-latest
-    
+    timeout-minutes: 12
     steps:
-      - name: 📥 Checkout repository
+      - name: Checkout code
         uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
 
-      - name: 🐍 Setup Python
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: requirements.txt
 
-      - name: 📦 Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install feedparser requests beautifulsoup4 readability-lxml
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
 
-      - name: 🚀 Run news fetcher
+      - name: Fetch news and send via ServerChan
         env:
           SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
+          LOOKBACK_HOURS: ${{ inputs.hours || 26 }}
+          ITEMS_PER_CATEGORY: ${{ inputs.limit || 5 }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          REPORT_PATH: technews-report.md
         run: |
-          python fetch_news_new.py
+          if [ "$DRY_RUN" = "true" ]; then
+            python daily_tech_news.py --dry-run
+          else
+            python daily_tech_news.py
+          fi
 
-      - name: 🧹 Cleanup
+      - name: Upload report
         if: always()
-        run: |
-          echo "✅ Workflow completed"
+        uses: actions/upload-artifact@v4
+        with:
+          name: technews-report-${{ github.run_number }}
+          path: technews-report.md
+          if-no-files-found: warn
+          retention-days: 7
