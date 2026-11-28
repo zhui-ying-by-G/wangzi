@@ -1,0 +1,67 @@
+name: Daily Tech News Push
+
+on:
+  schedule:
+    - cron: '0 3 * * *'  # UTC 03:00 = 北京时间 11:00
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: 检索最近多少小时
+        type: number
+        default: 26
+      limit:
+        description: 每类最多推送条数
+        type: number
+        default: 5
+      dry_run:
+        description: 只生成报告，不发送消息
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-tech-news
+  cancel-in-progress: false
+
+jobs:
+  fetch-and-notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: .github/scripts/requirements.txt
+
+      - name: Install dependencies
+        run: python -m pip install --disable-pip-version-check -r .github/scripts/requirements.txt
+
+      - name: Fetch news and send via ServerChan
+        env:
+          SERVERCHAN_SENDKEY: ${{ secrets.SERVERCHAN_SENDKEY }}
+          LOOKBACK_HOURS: ${{ inputs.hours || 26 }}
+          ITEMS_PER_CATEGORY: ${{ inputs.limit || 5 }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          REPORT_PATH: technews-report.md
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python .github/scripts/daily_tech_news.py --dry-run
+          else
+            python .github/scripts/daily_tech_news.py
+          fi
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: technews-report-${{ github.run_number }}
+          path: technews-report.md
+          if-no-files-found: warn
+          retention-days: 7
