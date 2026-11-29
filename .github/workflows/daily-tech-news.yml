@@ -2,7 +2,7 @@ name: 每日科技晨报
 
 on:
   schedule:
-    - cron: '0 3 * * *'  # UTC 03:00 = 北京时间 11:00
+    - cron: '44 21 * * *'  # UTC 前一天 21:44 = 北京时间 05:44
   workflow_dispatch:
     inputs:
       hours:
