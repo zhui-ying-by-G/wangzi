@@ -4,6 +4,7 @@ import argparse
 import calendar
 import html
 import html.parser
+import json
 import os
 import re
 import sys
@@ -25,6 +26,8 @@ BEIJING = ZoneInfo("Asia/Shanghai")
 MAX_MESSAGE_CHARS = 28000
 MAX_MESSAGE_BYTES = 30000
 USER_AGENT = "Mozilla/5.0 (compatible; TechNewsDigest/2.0)"
+TRANSLATION_BATCH_SIZE = 12
+TRANSLATION_TIMEOUT = (10, 75)
 
 
 @dataclass(frozen=True)
@@ -354,14 +357,186 @@ def select_items(items: list[Article | Quote], limit: int, now: datetime) -> lis
     return selected
 
 
-def build_message(items: dict[str, list[Article | Quote]], hours: int, healthy: int, total: int, now: datetime) -> tuple[str, str]:
+def cjk_count(value: str) -> int:
+    return len(re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff]", value or ""))
+
+
+def latin_count(value: str) -> int:
+    return len(re.findall(r"[A-Za-z]", value or ""))
+
+
+def needs_translation(value: str) -> bool:
+    value = (value or "").strip()
+    return len(value) >= 8 and latin_count(value) >= 12 and cjk_count(value) <= 2
+
+
+def clean_translation(value: object) -> str:
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    return "" if text.lower() in {"null", "none", "undefined"} else text
+
+
+def parse_translation_json(content: str) -> list[str] | None:
+    content = content.strip()
+    if content.startswith("```"):
+        content = re.sub(r"^```(?:json)?\s*|\s*```$", "", content, flags=re.IGNORECASE).strip()
+    match = re.search(r"\[[\s\S]*\]", content)
+    if not match:
+        return None
+    try:
+        parsed = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return None
+    if isinstance(parsed, dict):
+        for key in ("translations", "items", "results"):
+            if isinstance(parsed.get(key), list):
+                parsed = parsed[key]
+                break
+    if not isinstance(parsed, list):
+        return None
+    return [clean_translation(item) for item in parsed]
+
+
+def llm_translate_batch(texts: list[str]) -> list[str] | None:
+    api_key = os.getenv("TRANSLATION_API_KEY", "").strip() or os.getenv("OPENAI_API_KEY", "").strip()
+    model = os.getenv("TRANSLATION_MODEL", "").strip() or os.getenv("OPENAI_MODEL", "").strip()
+    if not api_key or not model:
+        return None
+    api_base = (
+        os.getenv("TRANSLATION_API_BASE", "").strip()
+        or os.getenv("OPENAI_API_BASE", "").strip()
+        or os.getenv("OPENAI_BASE_URL", "").strip()
+        or "https://api.openai.com/v1"
+    ).rstrip("/")
+    url = api_base if api_base.endswith("/chat/completions") else f"{api_base}/chat/completions"
+    system_prompt = (
+        "你是严谨的科技新闻翻译器。把输入 JSON 数组中的每一项单独翻译成简体中文。"
+        "必须保持数组长度和顺序完全一致；不要合并、解释或遗漏。"
+        "保留公司名、产品名、模型名、缩写、股票代码、数字、单位和专有名词。"
+        "输出只能是 JSON 数组，不要输出 Markdown。"
+    )
+    payload = {
+        "model": model,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": json.dumps(texts, ensure_ascii=False)},
+        ],
+        "temperature": 0.1,
+        "max_tokens": min(8000, max(500, len(texts) * 140)),
+    }
+    try:
+        response = requests.post(
+            url,
+            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+            json=payload,
+            timeout=TRANSLATION_TIMEOUT,
+        )
+        response.raise_for_status()
+        content = (response.json().get("choices") or [{}])[0].get("message", {}).get("content", "")
+    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
+        return None
+    translated = parse_translation_json(str(content))
+    return translated if translated is not None and len(translated) == len(texts) else None
+
+
+def google_translate_one(text: str) -> str:
+    try:
+        with make_session() as session:
+            session.headers["Accept"] = "application/json, text/plain, */*"
+            response = session.get(
+                "https://translate.googleapis.com/translate_a/single",
+                params={"client": "gtx", "dt": "t", "sl": "auto", "tl": "zh-CN", "q": text},
+                timeout=(8, 25),
+            )
+            response.raise_for_status()
+            payload = response.json()
+        if not payload or not isinstance(payload[0], list):
+            return ""
+        return clean_translation("".join(item[0] for item in payload[0] if isinstance(item, list) and item and item[0]))
+    except (OSError, ValueError, TypeError, KeyError, IndexError):
+        return ""
+
+
+def chunked(items: list[str], size: int):
+    for index in range(0, len(items), size):
+        yield items[index : index + size]
+
+
+def translate_texts(texts: Iterable[str]) -> tuple[dict[str, str], dict[str, object]]:
+    provider = os.getenv("TRANSLATION_PROVIDER", "auto").strip().lower()
+    unique = list(dict.fromkeys(text for text in texts if needs_translation(text)))
+    translated: dict[str, str] = {}
+    if provider in {"off", "none", "false", "0"} or not unique:
+        return translated, {"provider": "关闭", "total": len(unique), "translated": 0}
+
+    methods: list[str] = []
+    if provider in {"auto", "llm"}:
+        for chunk in chunked(unique, TRANSLATION_BATCH_SIZE):
+            batch = llm_translate_batch(chunk)
+            if batch is None:
+                break
+            for original, value in zip(chunk, batch, strict=True):
+                if value and cjk_count(value):
+                    translated[original] = value
+        if translated:
+            methods.append("大模型翻译")
+
+    if provider in {"auto", "google"}:
+        before_fallback = len(translated)
+        remaining = [text for text in unique if text not in translated]
+        for chunk in chunked(remaining, TRANSLATION_BATCH_SIZE):
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                futures = {executor.submit(google_translate_one, text): text for text in chunk}
+                for future in as_completed(futures):
+                    value = future.result()
+                    if value and cjk_count(value):
+                        translated[futures[future]] = value
+        if len(translated) > before_fallback:
+            methods.append("免费网页翻译")
+
+    provider_name = "；".join(dict.fromkeys(methods)) or "翻译服务不可用"
+    return translated, {
+        "provider": provider_name,
+        "total": len(unique),
+        "translated": len(translated),
+    }
+
+
+def translation_status_line(status: dict[str, object]) -> str:
+    total = int(status.get("total", 0))
+    if not total:
+        return ""
+    translated = int(status.get("translated", 0))
+    failed = total - translated
+    provider = str(status.get("provider", "自动翻译"))
+    if failed:
+        return f"> 中文翻译：{provider}，成功 {translated}/{total} 条；失败 {failed} 条保留英文原文。"
+    return f"> 中文翻译：{provider}，{translated}/{total} 条标题或摘要已译为简体中文。"
+
+
+def localize_items(
+    items: dict[str, list[Article | Quote]],
+    translations: dict[str, str],
+) -> dict[str, list[Article | Quote]]:
+    localized: dict[str, list[Article | Quote]] = {}
+    for category, category_items in items.items():
+        localized[category] = [
+            replace(item, title=translations.get(item.title, item.title), summary=translations.get(item.summary, item.summary))
+            for item in category_items
+        ]
+    return localized
+
+
+def build_message(items: dict[str, list[Article | Quote]], hours: int, healthy: int, total: int, now: datetime, translation_status: dict[str, object] | None = None) -> tuple[str, str]:
     start = now - timedelta(hours=hours)
     title = f"科技晨报 {now:%m-%d}｜{sum(len(v) for v in items.values())} 条精选"
     parts = [
         f"# {title}",
         f"统计窗口：{start.astimezone(BEIJING):%m-%d %H:%M} — {now.astimezone(BEIJING):%m-%d %H:%M}（北京时间）",
-        "> 标题与摘要来自原信源；股价异动按最近收盘涨跌幅绝对值 ≥3% 筛选。",
+        "> 标题与摘要由信源自动翻译为简体中文；点击链接可查看原文。股价异动按最近收盘涨跌幅绝对值 ≥3% 筛选。",
     ]
+    status_line = translation_status_line(translation_status or {})
+    if status_line:
+        parts.append(status_line)
     for category, label in CATEGORIES.items():
         parts.append(f"## {label}")
         entries = items[category]
@@ -448,7 +623,13 @@ def main() -> int:
         return 1
 
     selected = {category: select_items([item for item in articles if item.category == category], args.limit, now) for category in CATEGORIES}
-    title, message = build_message(selected, args.hours, healthy, len(FEEDS) + 1, now)
+    translation_inputs: list[str] = []
+    for category_items in selected.values():
+        for item in category_items:
+            translation_inputs.extend((item.title, item.summary))
+    translations, translation_status = translate_texts(translation_inputs)
+    selected = localize_items(selected, translations)
+    title, message = build_message(selected, args.hours, healthy, len(FEEDS) + 1, now, translation_status)
     message = message[:MAX_MESSAGE_CHARS]
     if len(message.encode("utf-8")) > MAX_MESSAGE_BYTES:
         message = message.encode("utf-8")[:MAX_MESSAGE_BYTES].decode("utf-8", errors="ignore")
@@ -460,6 +641,7 @@ def main() -> int:
         print(f"信源警告：{failure}")
     if quote_failures:
         print(f"行情警告：{quote_failures} 只股票抓取失败")
+    print(f"中文翻译：{translation_status.get('provider', '未知')}，成功 {translation_status.get('translated', 0)}/{translation_status.get('total', 0)} 条")
     for category, label in CATEGORIES.items():
         print(f"{label}：{len(selected[category])} 条")
 
